@@ -1,3 +1,9 @@
 .venv
 __pycache__/
 node_modules
+
+# Local context and learning notes
+/AGENTS.md
+/BENCHMARKS.md
+/LEARNING.md
+/PROJECT_STATUS.md
