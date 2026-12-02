@@ -3,6 +3,7 @@ from .database import get_connection
 from .schemas import (
     CreateAccountRequest,
     AccountResponse,
+    BalanceResponse,
     ErrorResponse
 )
 
@@ -92,3 +93,33 @@ def get_account(account_id: str):
         balance=row[3],
         created_at=row[4],
     )
+
+
+@app.get(
+    "/accounts/{account_id}/balance",
+    response_model=BalanceResponse,
+    responses={404: {"model": ErrorResponse}},
+)
+def get_account_balance(account_id: str):
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, currency, balance
+                FROM accounts
+                WHERE id = %s
+                """,
+                (account_id,) 
+            )
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error" : "not_found", "message": "account not found"}
+        )
+    return BalanceResponse(
+        account_id=str(row[0]),
+        currency=row[1],
+        balance=row[2]
+    )
+    
