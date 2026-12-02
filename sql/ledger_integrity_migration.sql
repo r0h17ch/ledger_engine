@@ -93,7 +93,7 @@ BEGIN
     END IF;
 
     IF TG_OP IN ('INSERT' , 'UPDATE') THEN
-        target_transaction_id := NEW.transaction_id
+        target_transaction_id := NEW.transaction_id;
 
         SELECT posted_at
         INTO transaction_posted_at
