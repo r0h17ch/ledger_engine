@@ -128,7 +128,7 @@ def full_reconciliation():
         "accounts" : account_summary,
         "unbalanced_transactions" : len(transaction_issues),
         "transaction_issues" : transaction_issues,
-        "is_healty" : (
+        "is_healthy" : (
             account_summary["is_reconciled"]
             and len(transaction_issues) == 0
         )

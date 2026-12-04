@@ -1,10 +1,11 @@
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Query
 from .database import get_connection
 from .posting import (
     deposit as post_deposit,
     withdraw as post_withdraw,
     transfer as post_transfer,
 )
+from .reconciliation import full_reconciliation
 from .schemas import (
     CreateAccountRequest,
     AccountResponse,
@@ -13,6 +14,8 @@ from .schemas import (
     WithdrawalRequest,
     TransferRequest,
     TransactionResponse,
+    TransactionDetailResponse,
+    ReconciliationResponse,
     ErrorResponse,
 )
 
@@ -193,4 +196,129 @@ def create_transfer(
     except ValueError as exc:
         _raise_for_posting_error(exc)
     return TransactionResponse(transaction_id=tx_id)
+
+
+@app.get(
+    "/transactions/{transaction_id}",
+    response_model=TransactionDetailResponse,
+    responses={404: {"model": ErrorResponse}},
+)
+def get_transaction(transaction_id: str):
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, description, currency, created_at, posted_at
+                FROM transactions
+                WHERE id = %s
+                """,
+                (transaction_id,)
+            )
+            tx_row = cur.fetchone()
+            if tx_row is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"error" : "not_found", "message" : "Transaction not found"}
+                )
+            cur.execute(
+                """
+                SELECT id, account_id, currency, debit, credit, created_at
+                FROM ledger_entries
+                WHERE transaction_id = %s
+                ORDER BY id
+                """,
+                (transaction_id,)
+            )
+            entry_rows = cur.fetchall()
+    entries = [{
+            "id": r[0], 
+            "account_id": str(r[1]), 
+            "currency": r[2], 
+            "debit": r[3], 
+            "credit": r[4], 
+            "created_at": r[5]
+            } for r in entry_rows
+        ]
+    return TransactionDetailResponse(
+        id=str(tx_row[0]),
+        description=tx_row[1],
+        currency=tx_row[2],
+        created_at=tx_row[3], 
+        posted_at=tx_row[4], 
+        entries=entries
+    )
+
+
+@app.get(
+    "/accounts/{account_id}/transactions",
+    responses={404: {"model": ErrorResponse}},
+)
+def get_account_transactions(
+    account_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1 
+                FROM accounts
+                WHERE id = %s
+                """,
+                (account_id,)
+            )
+            exists = cur.fetchone()
+
+            if exists is None:
+                raise HTTPException(404, detail={"error": "not_found" , "message" : "Account doesn't exists"})
+  
+            cur.execute(
+                """
+                SELECT le.id, le.transaction_id, t.description, le.currency, le.debit, le.credit, t.posted_at, le.created_at
+                FROM ledger_entries le
+                JOIN transactions t 
+                ON t.id = le.transaction_id
+                WHERE le.account_id = %s
+                ORDER BY le.created_at DESC, le.id DESC
+                LIMIT %s OFFSET %s
+                """,
+                (account_id, limit, offset)
+            )
+            rows = cur.fetchall()
+
+    entries = [
+        {
+            "id": r[0],
+            "transaction_id": str(r[1]),
+            "description": r[2],
+            "currency": r[3],
+            "debit": r[4],
+            "credit": r[5],
+            "posted_at": r[6],
+            "created_at": r[7],
+        }
+        for r in rows
+    ]
+
+    return {
+        "account_id": account_id,
+        "limit": limit,
+        "offset": offset,
+        "entries": entries,
+    }
+
+
+@app.get(
+    "/reconciliation",
+    response_model=ReconciliationResponse,
+)
+def get_reconciliation():
+    report = full_reconciliation()
+    return ReconciliationResponse(
+        accounts = report["accounts"],
+        unbalanced_transactions = report["unbalanced_transactions"],
+        transaction_issues = report["transaction_issues"],
+        is_healthy = report["is_healthy"]
+    )
     
